@@ -19,6 +19,7 @@ import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Maps HTTP and common OpenAI-compatible error envelopes into stable,
@@ -28,6 +29,7 @@ public final class ProviderErrorClassifier {
     private static final int MAX_ERROR_BODY_CHARS = 65_536;
     private static final int MAX_ERROR_DEPTH = 16;
     private static final int MAX_ERROR_NODES = 4_096;
+    private static final Pattern NON_WORD_RUN = Pattern.compile("[^a-z0-9]+");
 
     public Optional<ModelFailure> classify(
             int httpStatus,
@@ -186,10 +188,13 @@ public final class ProviderErrorClassifier {
          * literal wire field: "does not support JSON schema output mode"
          * never contains "json_schema", and mentionsField() additionally
          * requires a non-identifier boundary, which fails once prose is
-         * normalised to underscores. Normalise case and separators and accept
-         * a plain substring hit here so the capability probe can still fall
-         * back to a weaker output contract instead of failing outright.
+         * normalised to underscores. Normalise case and separators and match
+         * whole words here so the capability probe can still fall back to a
+         * weaker output contract instead of failing outright.
          * Reaching this point already requires explicit unsupported wording.
+         * Whole words, not a bare substring: "text" also sits inside
+         * "context", which would misread an unrelated context window error as
+         * a capability rejection.
          */
         String normalizedMessage = message
                 .toLowerCase(Locale.ROOT)
@@ -204,13 +209,14 @@ public final class ProviderErrorClassifier {
                 )
                 .filter(field -> isSameOrDescendant(param, field)
                         || mentionsField(message, field)
-                        || normalizedMessage.contains(field)
+                        || normalizedMentionsField(normalizedMessage, field)
                         || field.indexOf('.') >= 0
                             && (mentionsField(
                                 message,
                                 field.replace('.', '_')
-                            ) || normalizedMessage.contains(
-                                field.replace('.', '_')
+                            ) || normalizedMentionsField(
+                                normalizedMessage,
+                                field
                             )))
                 .findFirst();
     }
@@ -266,6 +272,26 @@ public final class ProviderErrorClassifier {
             fromIndex = index + 1;
         }
         return false;
+    }
+
+    /*
+     * The message is already lower-cased and has spaces and hyphens turned
+     * into underscores; this reduces the punctuation that is left (colons,
+     * slashes, dots, brackets) to the same separator so a field can be
+     * matched as a whole word. Both sides go through the same reduction, so
+     * "response_format.type" and "response format type" compare equal, while
+     * "text" no longer matches inside "context".
+     */
+    private static boolean normalizedMentionsField(
+            String normalizedMessage,
+            String field
+    ) {
+        String haystack = "_" + NON_WORD_RUN.matcher(normalizedMessage)
+                .replaceAll("_") + "_";
+        String needle = "_" + NON_WORD_RUN.matcher(
+                field.toLowerCase(Locale.ROOT)
+        ).replaceAll("_") + "_";
+        return haystack.contains(needle);
     }
 
     private static boolean isFieldIdentifierCharacter(char character) {
