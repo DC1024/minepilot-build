@@ -9,6 +9,52 @@ permissions:
   contents: write
 
 jobs:
+  # ──────────────────────────────────────────────────────────────────────
+  # 单元测试
+  #
+  # 此前本仓库唯一的构建命令带 `-x test`，src/test/java 下的测试类从未被
+  # 自动执行。本 job 先暴露真实基线，暂不作为发版闸门。
+  #
+  # 因此刻意不给 build 加 needs：
+  #   - test 红 → 构建与发版照常（与改动前行为一致）
+  #   - test 绿 → 再加 needs: test 升级为阻塞闸门
+  #
+  # GameTest（src/main 下的 *GameTests）需要真实服务器进程，不在此范围。
+  # ──────────────────────────────────────────────────────────────────────
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+          cache: gradle
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x ./gradlew
+
+      # 不加 -x test，也不加 --continue：让 Gradle 一次性报出所有失败。
+      - name: Run unit tests
+        run: ./gradlew test --no-daemon --stacktrace
+
+      # 失败时更需要报告。
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: |
+            build/reports/tests/test/
+            build/test-results/test/
+          if-no-files-found: warn
+          retention-days: 30
+
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 180
