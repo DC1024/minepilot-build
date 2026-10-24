@@ -13,11 +13,12 @@ jobs:
   # 单元测试
   #
   # 此前本仓库唯一的构建命令带 `-x test`，src/test/java 下的测试类从未被
-  # 自动执行。本 job 先暴露真实基线，暂不作为发版闸门。
+  # 自动执行。本 job 跑全量单元测试，build job 通过 needs 依赖它：
+  # test 红 → 不出包、不发版。
   #
-  # 因此刻意不给 build 加 needs：
-  #   - test 红 → 构建与发版照常（与改动前行为一致）
-  #   - test 绿 → 再加 needs: test 升级为阻塞闸门
+  # 基线（2026-10-24）：1254 用例，0 失败，3 跳过。其中一个 skip 是
+  # HiddenSeedEvaluationHarnessTest —— 它驱动的 Python 脚本在 panel 仓库，
+  # 本仓库用 assumeTrue 跳过。
   #
   # GameTest（src/main 下的 *GameTests）需要真实服务器进程，不在此范围。
   # ──────────────────────────────────────────────────────────────────────
@@ -56,6 +57,8 @@ jobs:
           retention-days: 30
 
   build:
+    # 闸门：单元测试红了就不出包、不发版。
+    needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 180
 
