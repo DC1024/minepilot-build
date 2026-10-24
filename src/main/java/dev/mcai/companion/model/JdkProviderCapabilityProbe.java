@@ -339,6 +339,18 @@ public final class JdkProviderCapabilityProbe implements ProviderCapabilityProbe
                     return ProtocolAttempt.failed(plainJson.failure());
                 }
                 /*
+                 * Only an explicit capability or endpoint rejection justifies
+                 * trying a weaker contract. Accepting every unrecognised kind
+                 * here would re-send the same doomed request once per
+                 * remaining contract: a timeout, a dropped connection, bad
+                 * credentials or an exhausted context window would each turn
+                 * one fast failure into four slow ones. See
+                 * ModelFailure#allowsCapabilityFallback.
+                 */
+                if (!failure.allowsCapabilityFallback()) {
+                    return ProtocolAttempt.failed(failure);
+                }
+                /*
                  * A provider may reject a contract in a shape this probe does
                  * not recognise (for example a bare 400 whose message names
                  * the capability in prose). Ending the whole probe there
