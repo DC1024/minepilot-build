@@ -228,9 +228,12 @@ def validate(path: Path) -> dict[str, object]:
         if not isinstance(published, list) or not published:
             fail(errors, f"line[{index}].publishedPatches must be a non-empty array")
             published = []
+        elif not all(isinstance(value, str) for value in published):
+            fail(errors, f"line[{index}].publishedPatches must contain only strings")
+            published = []
         else:
             try:
-                parsed = [version_key(str(value)) for value in published]
+                parsed = [version_key(value) for value in published]
             except ValueError as exc:
                 fail(errors, str(exc))
                 parsed = []
@@ -240,6 +243,7 @@ def validate(path: Path) -> dict[str, object]:
                 fail(errors, f"line[{index}].publishedPatches contains duplicates")
 
         published_set = set(published)
+        evidence_sets: dict[str, set[str]] = {}
         for evidence_field in (
             "compileVerifiedPatches",
             "runtimeSmokeVerifiedPatches",
@@ -249,13 +253,17 @@ def validate(path: Path) -> dict[str, object]:
             if not isinstance(values, list):
                 fail(errors, f"line[{index}].{evidence_field} must be an array")
                 continue
-            unknown = sorted(set(values) - published_set)
+            if not all(isinstance(value, str) for value in values):
+                fail(errors, f"line[{index}].{evidence_field} must contain only strings")
+                continue
+            evidence_sets[evidence_field] = set(values)
+            unknown = sorted(evidence_sets[evidence_field] - published_set)
             if unknown:
                 fail(errors, f"line[{index}].{evidence_field} names unpublished patches: {unknown}")
 
-        smoke = set(line.get("runtimeSmokeVerifiedPatches", []))
-        formal_unverified = set(line.get("formalMatrixUnverifiedPatches", []))
-        if not smoke <= formal_unverified:
+        smoke = evidence_sets.get("runtimeSmokeVerifiedPatches")
+        formal_unverified = evidence_sets.get("formalMatrixUnverifiedPatches")
+        if smoke is not None and formal_unverified is not None and not smoke <= formal_unverified:
             fail(errors, f"line[{index}].runtimeSmokeVerifiedPatches must remain inside formalMatrixUnverifiedPatches until the formal matrix is complete")
 
         minimum = line.get("minimumForge")
@@ -305,7 +313,8 @@ def main() -> int:
     args = parser.parse_args()
     result = validate(args.file)
     if args.json:
-        print(json.dumps(result, ensure_ascii=False, sort_keys=True, indent=2))
+        # TOML can supply date/time values in fields rejected by validation.
+        print(json.dumps(result, ensure_ascii=False, sort_keys=True, indent=2, default=str))
     else:
         print(f"{result['status']}: {result['path']}")
         for line in result.get("lines", []):
